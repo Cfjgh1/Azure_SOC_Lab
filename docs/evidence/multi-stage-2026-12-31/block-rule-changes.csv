@@ -1,0 +1,9 @@
+Time,Nsg,Change,By
+2026-12-31T22:18:47Z,soc-win-vm1-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:18:50Z,soc-win10-vm-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:19:10Z,soc-win10-vm-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:19:11Z,soc-win-vm1-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:24:02Z,soc-win-vm1-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:24:06Z,soc-win10-vm-nsg,AutoBlock-Attackers written,Playbook identity
+2026-12-31T22:28:26Z,soc-win-vm1-nsg,AutoBlock-Attackers removed,Person (Clear-AutoBlocks.ps1)
+2026-12-31T22:28:30Z,soc-win10-vm-nsg,AutoBlock-Attackers removed,Person (Clear-AutoBlocks.ps1)

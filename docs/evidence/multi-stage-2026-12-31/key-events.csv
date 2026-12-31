@@ -1,0 +1,22 @@
+FirstSeen,LastSeen,Arrived,Computer,EventIDs,Events,Activity,Detail
+2026-12-31T22:07:20Z,2026-12-31T22:07:23Z,2026-12-31T22:10:45Z,SOC-WIN-VM1.soc.lab.com,"5152, 5157",1988,Port scan from Kali: blocked connection attempts,988 different ports
+2026-12-31T22:07:26Z,2026-12-31T22:07:26Z,2026-12-31T22:10:45Z,SOC-WIN-VM1.soc.lab.com,4625,6,Brute force from Kali,"1 account(s), none of which exist"
+2026-12-31T22:07:26Z,2026-12-31T22:07:27Z,2026-12-31T22:10:45Z,SOC-WIN-VM1.soc.lab.com,4625,12,Password spray from Kali,"12 account(s), none of which exist"
+2026-12-31T22:20:02Z,2026-12-31T22:20:02Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4697,1,Service installed,SOCLab-Test-Svc
+2026-12-31T22:20:04Z,2026-12-31T22:20:04Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4698,1,Scheduled task created,
+2026-12-31T22:20:05Z,2026-12-31T22:20:05Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4720,1,Local user created,
+2026-12-31T22:20:05Z,2026-12-31T22:20:05Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4732,1,User added to Administrators,
+2026-12-31T22:20:05Z,2026-12-31T22:20:05Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4726,1,Local user deleted,
+2026-12-31T22:20:05Z,2026-12-31T22:20:05Z,2026-12-31T22:20:46Z,SOC-WIN10-VM.soc.lab.com,4688,1,Encoded PowerShell command,
+2026-12-31T22:20:33Z,2026-12-31T22:20:33Z,2026-12-31T22:21:10Z,SOC-WIN10-VM.soc.lab.com,Sysmon 10,1,PowerShell opened lsass.exe,0x1010
+2026-12-31T22:21:06Z,2026-12-31T22:21:06Z,2026-12-31T22:21:45Z,SOC-WIN10-VM.soc.lab.com,4950,1,Firewall profile changed,No
+2026-12-31T22:21:11Z,2026-12-31T22:21:11Z,2026-12-31T22:21:45Z,SOC-WIN10-VM.soc.lab.com,4950,1,Firewall profile changed,Yes
+2026-12-31T22:21:51Z,2026-12-31T22:22:14Z,2026-12-31T22:22:47Z,SOC-WIN10-VM.soc.lab.com,5156,150,Scan of the domain controller from PowerShell,150 different ports
+2026-12-31T22:22:45Z,2026-12-31T22:22:45Z,2026-12-31T22:23:36Z,SOC-WIN-VM1.soc.lab.com,4769,3,RC4 service tickets requested for a test service account,encryption type 0x17
+2026-12-31T22:27:21Z,2026-12-31T22:27:21Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4697,1,Service installed,SOCLab-Test-Svc
+2026-12-31T22:27:22Z,2026-12-31T22:27:22Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4698,1,Scheduled task created,
+2026-12-31T22:27:23Z,2026-12-31T22:27:23Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4720,1,Local user created,
+2026-12-31T22:27:23Z,2026-12-31T22:27:23Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4732,1,User added to Administrators,
+2026-12-31T22:27:23Z,2026-12-31T22:27:23Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4726,1,Local user deleted,
+2026-12-31T22:27:23Z,2026-12-31T22:27:23Z,2026-12-31T22:28:06Z,SOC-WIN10-VM.soc.lab.com,4688,1,Encoded PowerShell command,
+2026-12-31T22:28:53Z,2026-12-31T22:28:53Z,2026-12-31T22:29:34Z,SOC-WIN-VM1.soc.lab.com,4625,6,Brute force from Kali,"1 account(s), none of which exist"

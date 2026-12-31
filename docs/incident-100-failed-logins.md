@@ -22,6 +22,9 @@ unexplained, so these results show the automation working in two consecutive run
 
 This was a controlled test in an isolated lab: a short burst against a made-up account, sent from a known VM.
 
+> **Updated since this incident.** The rule and playbook described here are the versions that ran on 2026-11-04. Several
+> of the gaps found were fixed on 2026-11-14 and are marked **Fixed** below.
+
 ## The Test
 
 Run from `ATK-Kali-VM`:
@@ -34,7 +37,8 @@ Before the test, TCP port 445 on the domain controller was reachable from Kali.
 
 ## Detection
 
-[Multiple Failed Logins](../detections/multiple-failed-logins.kql) runs every 5 minutes over the last 5 minutes:
+At the time, [Multiple Failed Logins](../detections/multiple-failed-logins.kql) ran every 5 minutes over the last 5
+minutes:
 
 ```kql
 SecurityEvent
@@ -146,23 +150,25 @@ What the numbers show:
 
 **Detection gaps**
 
-- **Late logs can be missed.** The first burst of the #98 session, at 03:32:21, was not ingested until 03:53:30, by
+- **Late logs could be missed. Fixed:** the rule now looks back 2 hours and selects events by arrival time. The first burst of the #98 session, at 03:32:21, was not ingested until 03:53:30, by
   which time it was outside the rule's 5-minute lookback. It met the threshold but never produced an alert. Only a
   second burst at 03:50 did.
-- **Attempts can be split across time bins.** The rule counts within fixed 5-minute bins, so three failures at 12:04
-  and three at 12:06 would not reach the threshold of 5. A slow attack also stays below it.
+- **Attempts could be split across time bins. Fixed:** the rule counted within fixed 5-minute bins, so three failures
+  at 12:04 and three at 12:06 would not have reached the threshold of 5. It now uses overlapping 10-minute windows. A
+  slow attack still stays below the threshold.
 - **A real attack would look different.** This test proves the pipeline works, not how the rule performs against
   realistic or stealthy activity.
 
 **Containment gaps**
 
-- **Repeat activity may not trigger a new block.** For 5 hours, Sentinel adds alerts with the same account, host and
-  IP to the open incident. The playbook only runs when an incident is created, so if a block were removed during that
-  window, a repeat attack would not be blocked again.
-- **Blocks never expire.** Each one stays until someone removes it with
-  [`Clear-AutoBlocks.ps1`](../scripts/Clear-AutoBlocks.ps1).
-- **Rule names matter.** The playbook matches the incident title, so renaming a rule would silently turn off its
-  containment.
+- **Repeat activity might not trigger a new block. Fixed:** for 5 hours, Sentinel adds alerts with the same account,
+  host and IP to the open incident, and the playbook only ran when an incident was created. It now also runs when an
+  alert joins an open containment incident, which was [tested on 2026-12-31](multi-stage-attack.md#response).
+- **Blocks never expired. Fixed:** each one stayed until someone removed it. Blocks now last 24 hours, and an hourly
+  job removes them. A block written on 2026-11-14 at 21:00 UTC was removed at 21:14 UTC the next day.
+  [`Clear-AutoBlocks.ps1`](../scripts/Clear-AutoBlocks.ps1) still removes one early.
+- **Rule names mattered. Fixed:** the playbook matched the incident title, so renaming a rule would have silently turned
+  off its containment. It now matches the rule's ID.
 - **IPv6 is not handled.** IPv6 addresses are filtered out and never blocked.
 - **The "External IPs" label is inaccurate here.** `10.1.0.4` is a private address in the peered VNet. The playbook
   really means "outside the SOC subnet".
@@ -170,8 +176,8 @@ What the numbers show:
 ## Next Steps
 
 1. Find the cause of the #98 delay by getting automation records into `SentinelHealth` and watching for a repeat.
-2. Make the rule tolerate late logs, for example by using a longer lookback and filtering on `ingestion_time()`.
-3. Add an expiry to automatic blocks.
+2. ~~Make the rule tolerate late logs.~~ Done.
+3. ~~Add an expiry to automatic blocks.~~ Done.
 
 ## Reproducing This
 

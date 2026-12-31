@@ -17,8 +17,8 @@ The goal of this project is to demonstrate practical experience with cloud SIEM 
 | Domain controller | `SOC-WIN-VM1`, Windows Server 2022, static IP `10.0.0.4`, AD DS + DNS for `soc.lab.com` (set as the VNet's DNS server) |
 | Endpoint | `SOC-WIN10-VM`, Windows 10 Enterprise LTSC, domain-joined, Sysmon |
 | Attacker | `ATK-Kali-VM`, Kali Linux in a separate peered VNet (`Attack-VNET`), SSH key auth only |
-| Telemetry | Azure Monitor Agent → Data Collection Rule → Log Analytics (`SecurityEvent`, `Event`) |
-| SIEM | Microsoft Sentinel with 12 custom scheduled analytics rules and Fusion multistage detection |
+| Telemetry | Azure Monitor Agent → Data Collection Rule → Log Analytics (`SecurityEvent`, `Event`); Azure activity log → `AzureActivity` |
+| SIEM | Microsoft Sentinel with 13 custom scheduled analytics rules and Fusion multistage detection |
 | Access | Azure Bastion only. No NSG allows inbound traffic from the internet |
 | Cost controls | ~$21/month idle: Standard SSD (Windows) / HDD (Kali) disks, public IPs only while running, free Developer-tier Bastion, daily auto-shutdown, 1 GB/day ingestion cap, $25 budget alert |
 
@@ -39,9 +39,12 @@ The goal of this project is to demonstrate practical experience with cloud SIEM 
 infra/
   main.bicep          Full environment: VNets, peering, Bastion, NSGs, VMs, AMA, DCR, Log Analytics, Sentinel
   detections.bicep    Sentinel analytics rules, queries loaded from detections/
-  playbook.bicep      SOAR playbook: Logic App, connections, least-privilege roles, automation rule
+  playbook.bicep      SOAR playbook and hourly block expiry: Logic Apps, connections, least-privilege roles, automation rules
+  activity-log.bicep  Sends the subscription's activity log to the workspace (subscription scope)
+  workbook.bicep      SOC Lab Overview workbook, layout in workbooks/
   main.bicepparam     Parameters (secrets are supplied at deploy time, never stored)
 detections/           One .kql file per analytics rule
+docs/                 Incident investigations
 scripts/
   Start-Lab.ps1       Recreates the egress public IPs, then starts the DC first
   Stop-Lab.ps1        Deallocates every VM and removes the egress public IPs
@@ -50,6 +53,7 @@ scripts/
   Export-Detections.ps1  Pulls the live rules from Sentinel back into detections/
   Setup-Automation.ps1   One-time setup for the pipeline identity and the playbook
   Clear-AutoBlocks.ps1   Lists / removes IPs the playbook has blocked
+  Install-Sysmon.ps1       Installs Sysmon with the lab's configuration
   Update-SysmonConfig.ps1  Makes Sysmon log process access to lsass.exe
   Invoke-DetectionTests.ps1  Harmless activity that should trigger four rules, then cleans up
   Invoke-CoverageTests.ps1   Harmless LSASS, firewall, Kerberos and outbound scan tests
@@ -88,7 +92,7 @@ resource alertRules 'Microsoft.SecurityInsights/alertRules@2024-03-01' = [for r 
     severity: r.severity
     query: r.query
     queryFrequency: 'PT5M'
-    queryPeriod: 'PT5M'
+    queryPeriod: 'PT2H'   // looks back 2 hours, but each query keeps only newly arrived events
     triggerOperator: 'GreaterThan'
     triggerThreshold: 0
     tactics: r.tactics
@@ -123,6 +127,18 @@ az deployment group create `
 Promoting the server to a domain controller, joining the endpoint to the domain and installing Sysmon are
 done after deployment. `scripts/Enable-DCAuditing.ps1` then enables the audit subcategories the detections need.
 
+The activity log feed and the workbook are separate deployments:
+
+```powershell
+$ws = az monitor log-analytics workspace show -g SOC_LAB -n SOC-Logs --query id -o tsv
+az deployment sub create --location centralus --template-file infra/activity-log.bicep --parameters workspaceId=$ws
+az deployment group create --resource-group SOC_LAB --template-file infra/workbook.bicep
+```
+
+**Tested from scratch.** `main.bicep` was deployed to an empty resource group, which was deleted afterwards. The first
+attempt failed because a new workspace has no `SecurityEvent` table, so the template now creates it. The rebuild used
+smaller VMs than the live lab because of a 10-core subscription limit.
+
 Figure 1:
 
 <img width="472" height="201" alt="01-bicep-deploy-terminal png" src="https://github.com/user-attachments/assets/537460c7-569a-4ba6-9541-7865f1465db0" />
@@ -144,8 +160,8 @@ folder as the source of truth for Sentinel:
 
 | Event | What runs |
 |---|---|
-| Pull request touching `detections/` | Bicep build and lint, plus a check that every `.kql` file is wired into `infra/detections.bicep` |
-| Push to `main` | The same checks, then `what-if` and deployment of all analytics rules to Sentinel |
+| Any pull request | Bicep build and lint, plus a check that every `.kql` file is wired into `infra/detections.bicep`. `main` is protected, so this must pass before merging |
+| Push to `main` that changes the rules | The same checks, then every query is run against the live workspace, then `what-if` and deployment to Sentinel |
 
 The deploy job authenticates with **OpenID Connect**: GitHub issues a short-lived token that Entra ID trusts
 only for this repository's `sentinel` environment, so no Azure credential is stored in GitHub. The identity
@@ -154,11 +170,11 @@ holds **Microsoft Sentinel Contributor** on the lab resource group and nothing e
 ### SOAR playbook
 
 [`infra/playbook.bicep`](infra/playbook.bicep) deploys a Logic App that a Sentinel automation rule runs on
-every new incident:
+every new incident, and again when a new alert joins an open brute force, spraying or port scan incident:
 
 ```mermaid
 flowchart LR
-    I["New Sentinel incident"] --> F["Extract IP entities<br/>(drop internal, loopback, IPv6)"]
+    I["New incident, or new alert<br/>on an open containment incident"] --> F["Extract IP entities<br/>(drop internal, loopback, IPv6)"]
     F --> C{"Brute force, spraying<br/>or port scan?"}
     C -- yes --> B["Add IPs to AutoBlock-Attackers<br/>deny rule on the Windows NSGs"]
     C -- no --> N["No containment"]
@@ -171,7 +187,10 @@ flowchart LR
   (read incidents, add comments) and *Network Contributor* on the two NSGs only.
 - **Guardrails:** addresses in the SOC subnet (`10.0.`), loopback and blank log values are never blocked, so a
   failed logon between the endpoint and the domain controller can't cut the domain off.
-- **Undo:** `scripts/Clear-AutoBlocks.ps1` lists and removes the block rule.
+- **Matched by rule ID:** containment depends on which analytics rule fired, so renaming a rule doesn't turn it off.
+- **Blocks expire:** each block lasts 24 hours. A second Logic App, `SOC-Block-Expiry`, checks hourly and removes
+  expired ones.
+- **Undo:** `scripts/Clear-AutoBlocks.ps1` lists and removes the block rule early.
 
 ### One-time setup
 
@@ -220,16 +239,18 @@ A 1 GB/day ingestion cap and a $25/month budget alert guard against surprises.
 - Incident creation and alert correlation in Microsoft Sentinel
 - Infrastructure as Code (IaC) deployment using Bicep, with detections stored as code
 - MITRE ATT&CK mapped detections
-- Attack simulation and detection validation
+- Attack simulation, detection testing and false positive tuning
+- Automatic, time-limited blocking of attacking IPs
+- Alerts on changes to the lab's own security controls
 - Administrative access through Azure Bastion only, with no internet-facing RDP or SSH
 
 ## Technologies Used
 
 | Category | Technologies |
 | :--- | :--- |
-| **Cloud & SIEM** | Microsoft Azure, Microsoft Sentinel, Log Analytics Workspace, Azure Monitor Agent, Data Collection Rules |
+| **Cloud & SIEM** | Microsoft Azure, Microsoft Sentinel, Logic Apps, Azure Workbooks, Log Analytics Workspace, Azure Monitor Agent, Data Collection Rules |
 | **Host & Endpoint** | Active Directory DS (Windows Server 2022), Windows 10 Enterprise, Sysmon, Defender for Endpoint |
-| **Detection & IaC** | Bicep (Infrastructure as Code), Kusto Query Language (KQL), PowerShell |
+| **Detection & IaC** | Bicep (Infrastructure as Code), Kusto Query Language (KQL), GitHub Actions, PowerShell |
 | **Offensive & Network** | Kali Linux (Hydra, Nmap), Azure Virtual Network, VNet Peering, Network Security Groups (NSGs), Azure Bastion |
 
 ## Detection Rules
@@ -248,15 +269,16 @@ A 1 GB/day ingestion cap and a $25/month budget alert guard against surprises.
 | [Successful RDP Logon Detected](detections/successful-rdp-logon-detected.kql) | 4624 (type 10) | T1021.001 Remote Desktop | Low | **Partly** |
 | [Inbound Port Scan](detections/inbound-port-scan.kql) | 5152, 5157 | T1046 Network Service Discovery | Medium | Yes |
 | [Outbound Network Scan](detections/outbound-network-scan.kql) | 5156 | T1046 Network Service Discovery | Medium | Yes |
+| [Security Control Tampering](detections/security-control-tampering.kql) | Azure activity log | T1562 Impair Defenses | High | Yes |
 
 Sentinel's built-in **Fusion** rule (Advanced Multistage Attack Detection) is also enabled to correlate alerts
 into multistage incidents.
 
 ### Detection Coverage
 
-11 of the 12 rules have fired on harmless test activity, using `scripts/Invoke-DetectionTests.ps1`,
-`scripts/Invoke-CoverageTests.ps1` and `scripts/Invoke-KaliTests.sh`. Testing found problems with five rules, and two
-of those had to be rewritten:
+12 of the 13 rules have fired on harmless test activity, all of them in a single session on 2026-12-31, using `scripts/Invoke-DetectionTests.ps1`,
+`scripts/Invoke-CoverageTests.ps1` and `scripts/Invoke-KaliTests.sh`. The first round of tests, in November,
+found problems with five rules, and two of those had to be rewritten:
 
 | Rule | Test | Incident | Time to incident | What testing found |
 |---|---|---|---|---|
@@ -272,15 +294,27 @@ of those had to be rewritten:
 | Inbound Port Scan | `nmap` top 1000 ports from Kali | #103 | ~10 min | **Rewritten:** a full scan left only 2 Sysmon events. Kali was blocked automatically and the email step passed |
 | Outbound Network Scan | 150 connection attempts from PowerShell | #107 | ~10 min | **Rewritten:** Sysmon logged none of the attempts |
 | Successful RDP Logon Detected | Bastion logon | None | - | **Not confirmed:** one real logon matched the rule but arrived 73 minutes late and raised no alert, and Bastion sessions failed during retesting |
+| Security Control Tampering | Remove the playbook's block rule by hand | #141 | ~15 min | Added after the first round. Ignores the pipeline's and playbook's own changes |
 
-**Late logs are the main remaining gap.** Rules look back only as far as they run, so late events can be missed.
-Logs from the Windows 10 VM arrived about 15 minutes late after a cold start, so its first LSASS and firewall tests
-raised no alerts. Both rules fired when rerun on the domain controller.
+**Late logs are now handled.** Logs can arrive 15 to 30 minutes late after the VMs have been off for a long
+time, and the first version of these rules only looked back as far as they ran. Each rule now looks back two hours and picks out
+events by when they *arrived*, so a late event is still checked, and only once.
+
+**False positives found and tuned.** Normal Windows startup and a Defender update triggered the LSASS and new service
+rules. The [multi-stage investigation](docs/multi-stage-attack.md#false-positives) covers the cause and the fix.
 
 ## Investigations
 
+- [A simulated multi-stage attack (incidents #127-#141)](docs/multi-stage-attack.md): scanning and password attacks from
+  Kali, then persistence, credential access and internal scanning from a workstation. Includes the attack timeline, the automatic block
+  and re-block, the false positives it exposed, and exported evidence.
 - [Failed logons from the attack VNet (incident #100)](docs/incident-100-failed-logins.md): an end-to-end test from
   simulated brute force to automatic NSG block, including the timeline, known gaps and next steps.
+
+## Dashboard
+
+[`infra/workbook.bicep`](infra/workbook.bicep) deploys the **SOC Lab Overview** workbook: incidents by severity and rule,
+time from activity to incident, automatic containment changes, and how late logs arrive.
 
 ## Hardening and Troubleshooting
 
@@ -304,9 +338,9 @@ Issues found while reviewing the environment, and how they were resolved:
     lands in `Event`, so the rule could never fire. It now queries `Event` for 7045 and `SecurityEvent` for 4697,
     and removes duplicates when both fire for the same install.
   - *Potential Password Spraying* and *Kerberoasting* grouped events into 30- and 10-minute windows but only looked
-    back 5 minutes, so most windows were cut short and the thresholds were rarely reachable. Each rule's lookback now
-    equals its run interval (30 and 10 minutes).
-  - Several rules had no MITRE ATT&CK tactic or technique set. All 12 are now mapped.
+    back 5 minutes, so most windows were cut short and the thresholds were rarely reachable. Every rule now
+    looks back two hours.
+  - Several rules had no MITRE ATT&CK tactic or technique set. All of them are now mapped.
 - **Leftover resources from earlier builds** (unattached NICs, public IPs, NSGs and SSH keys) were identified and removed.
 - **Disk tier: cheapest isn't always usable.** Disks bill even while VMs are deallocated, so all three moved from
   Premium SSD to Standard HDD (~$42 → ~$13 a month). On the next start, the domain controller booted but sat for
@@ -320,9 +354,8 @@ Issues found while reviewing the environment, and how they were resolved:
 ## Future Improvements
 
 - Integrate Microsoft Defender for Endpoint to expand endpoint telemetry and improve detection coverage.
-- Develop additional analytics rules covering persistence, credential access, privilege escalation, and lateral movement techniques.
+- Correlate alerts from the same host into one incident, and add rules for lateral movement.
 - Add watchlists and threat intelligence feeds to enrich alerts with external indicators of compromise (IOCs).
-- Create interactive Microsoft Sentinel workbooks for security monitoring and reporting.
 - Deploy Microsoft Defender for Identity to monitor Active Directory authentication and identity-based attacks.
 - Expand the environment with additional Windows and Linux endpoints to simulate a larger enterprise network.
 - Implement Just-In-Time (JIT) VM access. *(Azure Bastion is now in place.)*
